@@ -13,6 +13,8 @@ Built with **Java 21**, **Spring Boot**, **Spring Security (JWT)**, **Spring Dat
 - [Features](#features)
 - [Tech Stack](#tech-stack)
 - [Getting Started](#getting-started)
+- [Running with Docker](#running-with-docker)
+- [CI/CD and Package](#cicd-and-package)
 - [Interactive API Docs (Swagger UI)](#interactive-api-docs-swagger-ui)
 - [Authentication](#authentication)
 - [API Reference](#api-reference)
@@ -52,6 +54,7 @@ Built with **Java 21**, **Spring Boot**, **Spring Security (JWT)**, **Spring Dat
 | Build       | Maven (wrapper included)                    |
 | Testing     | JUnit 5, MockMvc, H2 (in-memory)            |
 | Utilities   | Lombok                                      |
+| Ops         | Docker (multi-stage), Docker Compose, Spring Boot Actuator, GitHub Actions |
 
 ---
 
@@ -155,6 +158,61 @@ java -jar target/jobapplicationtracker-0.0.1-SNAPSHOT.jar
 
 ---
 
+## Running with Docker
+
+The quickest way to run everything (API and PostgreSQL) without installing Java or Postgres.
+
+### Option A: Docker Compose (build from source)
+
+Create a `.env` file next to `docker-compose.yaml` (it is git-ignored):
+
+```env
+DB_USERNAME=postgres
+DB_PASSWORD=your_db_password
+JWT_SECRET=a-long-random-string-of-at-least-32-characters
+```
+
+Then start the stack:
+
+```bash
+docker compose up --build
+```
+
+The API is at `http://localhost:8080`. Compose starts PostgreSQL first, waits for its health check, then starts the app. Database data is kept in the `postgres_data` volume, so it survives restarts. Use `docker compose down -v` to wipe it.
+
+A health endpoint is available at `GET /actuator/health` (public) and is used by the container health check.
+
+### Option B: Pull the published image
+
+Every push to `main` publishes the image to GitHub Container Registry:
+
+```bash
+docker pull ghcr.io/gerard-janson/tracker-api:latest
+
+docker run -p 8080:8080 \
+  -e DB_URL=jdbc:postgresql://host.docker.internal:5432/jobtracker \
+  -e DB_USERNAME=postgres \
+  -e DB_PASSWORD=your_db_password \
+  -e JWT_SECRET=a-long-random-string-of-at-least-32-characters \
+  ghcr.io/gerard-janson/tracker-api:latest
+```
+
+The image needs a reachable PostgreSQL database. Use `DB_URL` to point it at yours. Images are also tagged with the commit SHA (`:<sha>`) for pinning.
+
+> The Dockerfile is multi-stage (dependency cache, build, slim JRE runtime) and runs the app as a non-root user.
+
+---
+
+## CI/CD and Package
+
+GitHub Actions (`.github/workflows/maven.yml`) runs on every push and pull request to `main`:
+
+1. **build-and-test**: runs the test suite on JDK 21, packages the JAR, uploads the Surefire reports and updates the dependency graph.
+2. **docker-build**: builds the Docker image to verify it compiles (only if tests pass).
+3. **publish**: on `main` only, pushes the image to `ghcr.io/gerard-janson/tracker-api` (the **tracker-api** package shown in the repository sidebar).
+
+---
+
 ## Interactive API Docs (Swagger UI)
 
 With the app running, open **<http://localhost:8080/swagger-ui.html>**. The raw OpenAPI document is at `/v3/api-docs`.
@@ -191,7 +249,7 @@ Authorization: Bearer <accessToken>
 
 Tokens expire after 30 minutes by default (`jwt.expiration` in `application.properties`, in milliseconds; the sign-in response reports the lifetime in seconds as `expiresIn`). Once a token expires, sign in again.
 
-Public endpoints: `/api/v1/tracker/auth/**`, Swagger UI and the OpenAPI document. Everything else requires a valid token.
+Public endpoints: `/api/v1/tracker/auth/**`, `/actuator/health`, Swagger UI and the OpenAPI document. Everything else requires a valid token.
 
 ---
 
@@ -410,6 +468,10 @@ Tests run against an in-memory **H2** database using `src/test/resources/applica
 ## Project Structure
 
 ```
+.github/workflows/maven.yml   CI: test, build, publish image to GHCR
+Dockerfile                    Multi-stage image build
+docker-compose.yaml           API + PostgreSQL stack
+
 src/main/java/com/gerard/jobapplicationtracker
 ├── controller/    REST endpoints (AuthController, JobApplicationController)
 ├── service/       Business logic and user lookup for Spring Security
